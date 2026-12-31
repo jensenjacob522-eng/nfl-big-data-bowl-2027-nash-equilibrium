@@ -6,8 +6,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
-KAGGLE = Path('/kaggle/input/nfl-big-data-bowl-2027')
-DATA = KAGGLE if KAGGLE.exists() else Path.home() / 'Downloads/nfl-big-data-bowl-2027/nfl-big-data-bowl-2027'
+KAGGLE = next((p.parent for p in Path('/kaggle/input').rglob('players.csv')), None) if Path('/kaggle/input').exists() else None
+DATA = KAGGLE if KAGGLE is not None else Path.home() / 'Downloads/nfl-big-data-bowl-2027/nfl-big-data-bowl-2027'
 COVER = ['MAN_COVERAGE', 'ZONE_COVERAGE']
 MOVE = ['TRUE', 'FALSE']
 
