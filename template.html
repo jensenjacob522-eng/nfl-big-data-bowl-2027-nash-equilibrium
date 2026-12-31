@@ -1,0 +1,89 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motion Lab | NFL strategy</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f4;color:#142d32;font:15px/1.45 system-ui;font-variant-numeric:tabular-nums}
+main,header{max-width:1120px;margin:auto;padding:24px}nav{background:#102e34;color:white}header,.row,.filters{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{padding-block:16px}header b{font-size:19px}header b:before{content:"↗";background:#c4f77d;color:#163939;padding:2px 7px;border-radius:6px;margin-right:10px}
+small,label,th{font-weight:650;font-size:12px;letter-spacing:.05em}header small{color:#b5d2cb}h1{font-size:clamp(26px,4vw,38px);letter-spacing:-.045em;margin:3px 0}h2{font-size:18px;margin:0 0 10px;letter-spacing:-.02em}p{margin:6px 0;color:#50656a;font-size:14px}
+select,button{background:white;color:inherit;padding:10px;border:1px solid #cdd8d5;border-radius:8px;font:600 14px system-ui;cursor:pointer}select{display:block;margin-top:4px;min-width:132px}
+.filters{justify-content:start;margin:20px 0}.filters p{margin-left:auto}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:16px}section,details{background:white;border:1px solid #dce4e1;border-radius:15px;padding:21px;min-width:0}
+table{border-spacing:5px;width:100%;text-align:center}td{padding:16px 3px;border-radius:9px;background:#edf1f3}td b,.big{display:block;font-size:26px;letter-spacing:-.04em}td span,td small{display:block;font-size:12px;font-weight:500}td.pos{background:#d8f3e8;color:#075840}td.neg{background:#fbe6dc;color:#84391e}td.opt{outline:2px solid #183e43}th:first-child{text-align:left}
+.dark{background:#143940;color:white}.dark p{color:#c9dfdc}.dark .big{color:#c4f77d}.stats{display:flex;gap:24px;flex-wrap:wrap;margin:22px 0}.stats div{flex:1}.stats small{white-space:nowrap}
+#warning{background:#fff1cf;border-radius:8px;padding:12px;margin:12px 0;color:#774711}input{width:100%;accent-color:#08786b;margin:16px 0}article{margin-top:14px;padding-top:14px;border-top:1px solid #dde6e4}article b{font-size:20px}details{margin:16px 0}summary{cursor:pointer;font-weight:650}button{padding:6px 10px}#sim{margin-top:16px}.units{display:grid;grid-template-columns:1fr 1fr;gap:30px}.tag{color:#08786b} @media(max-width:800px){.grid,.units{grid-template-columns:1fr;gap:12px}main,header{padding:14px}section{padding:14px}.filters p{margin:0}td b{font-size:21px}td span{font-size:11px}.stats{gap:12px}}
+</style>
+<nav><header><b>Motion Lab</b><small>NFL &nbsp; / &nbsp; 2023–2025 &nbsp; · &nbsp; LOCAL</small></header></nav>
+<main><h1>WR motion vs. coverage</h1><p>Combine curl sensors linked to regular season NFL passing plays · 2023–2025</p>
+<div class="filters"><label>Combine trait tier<select id="tier"></select></label><label>Situation<select id="bucket"></select></label><label>Team tendencies<select id="team"></select></label><p id="count"></p></div>
+<div id="warning" hidden></div>
+<div class="grid"><section><h2>League payoff matrix</h2><p>Mean EPA · 95% game bootstrap interval · play count</p><table id="matrix"></table><p>Green favors offense, orange favors defense. The outline marks a pure equilibrium.</p></section>
+<section class="dark" id="eq"></section></div>
+<section id="sim"><div class="row"><h2>Exploitability simulator</h2><button id="reset">Reset to observed</button></div>
+<p>Team selection changes the observed rates. Both units face the same league payoff matrix for this situation.</p>
+<div class="units" id="units"></div></section>
+<section style="margin-top:16px"><h2>Sensor vs. stopwatch</h2><p>League game value in EPA/play for this situation. Both splits use the same receivers and plays. The team filter affects tendencies only.</p><div style="overflow:auto"><table style="min-width:520px" id="compare"></table></div><p id="contrast"></p><p id="threshold"></p></section>
+<details><summary>Sample, assumptions and uncertainty</summary>
+<p>Only regular season games. Includes pass results C, I, IN, S and R, including sacks and scrambles. The same WR must have a Combine right curl trace and a recorded 40 time. We join by nfl_id and check draft year for Combine records. Peak braking and launch acceleration (yards/s²) divide speed loss or gain by 0.4 s. We use the largest loss over a 0.4 s window within two seconds of first reaching 5 yards/s and the largest gain over a 0.4 s window through that threshold. We take median attempts per WR. Tiers use the matched WR medians across all downs, with ties in the higher performance group. Draws resample games from the whole matched situation with the same weights for every tier. LA and LAR are combined as LAR. Exactly one cohort WR lined up for the offense, with a recorded route, known motion at the snap, man or zone label, EPA and no play nullification. Other receivers may be unobserved. Stationary refers only to the selected WR at the snap.</p>
+<p>Third and fourth downs are grouped by yards to go. Each play counts once within a view. Intervals use the 2.5th and 97.5th percentiles of 2,000 resamples of whole games within the situation, omitting draws empty in that cell. Below are contributing games and valid draws in matrix order.</p><p id="support"></p>
+<p>The offense maximizes its worst case EPA. The defense minimizes the offense’s best response. The solver checks both boundaries and any interior indifference point. The game value V assumes simultaneous choices and defensive payoff equal to negative EPA.</p>
+<p>Offense gap = V minus the lower of its two expected payoffs against man and zone. Defense gap = the higher expected EPA from motion and stationary against its coverage mix minus V. Each gap is per eligible play against a best response. Team offense and defense samples are separate.</p>
+<p>Observed means can reflect personnel, opponent, field position and responses to motion. These estimates describe a simplified game, not causal gains. Comparison intervals use paired draws with all required cells present. Tier assignments stay fixed. Small samples and unstable equilibria make tactical recommendations unreliable.</p></details></main>
+<script>
+const {groups:data,audit}=__DATA__, $=id=>document.getElementById(id)
+const fmt=x=>(x>0?'+':'')+x.toFixed(3), pct=x=>(100*x).toFixed(1)+'%', num=x=>x.toLocaleString('en-US')
+const names=['Motion / Man','Motion / Zone','Stationary / Man','Stationary / Zone']
+const keys=['All eligible plays','3rd & 4th',...['1st','2nd','3rd','4th'].flatMap(d=>[d+' down',...['1–3','4–6','7+'].map(b=>d+' & '+b)])]
+const tiers={'All matched':'All matched WRs','braking High':'Sensor · High braking','braking Low':'Sensor · Low braking','forty High':'40 yd · Faster','forty Low':'40 yd · Slower'}
+for(const [key,label] of Object.entries(tiers))$('tier').add(new Option(label,key))
+$('threshold').textContent='High braking ≥ '+audit.braking.toFixed(3)+' yards/s² (rounded). Faster 40 ≤ '+audit.forty+' s. Cutoffs fixed across situations.'
+for(const key of keys)$('bucket').add(new Option(key,key))
+for(const key of ['League',...Object.keys(data['All eligible plays'].views['All matched'].teams).sort()])$('team').add(new Option(key,key))
+function gap(m,v,i,t){
+ const [a,b,c,d]=m
+ return Math.max(0,i===0?v-Math.min(t*a+(1-t)*c,t*b+(1-t)*d):Math.max(t*a+(1-t)*b,t*c+(1-t)*d)-v)
+}
+function render(){
+ const group=data[$('bucket').value], comp=group.comparison
+ const ci=x=>x.ci?'['+x.ci.map(fmt).join(', ')+']':'Unavailable'
+ const value=k=>group.views[k].solution?fmt(group.views[k].solution.value):'N/A'
+ $('compare').innerHTML='<tr><th>Split</th><th>High / fast</th><th>Low / slow</th><th>Difference</th><th>95% interval</th><th>Draws</th></tr>'+['braking','forty'].map(k=>{
+ const x=comp[k]
+ return '<tr><th>'+(k==='braking'?'Curl braking':'40 yd')+'</th><td>'+value(k+' High')+'</td><td>'+value(k+' Low')+'</td><td>'+(x.delta===null?'N/A':fmt(x.delta))+'</td><td>'+ci(x)+'</td><td>'+x.valid+'</td></tr>'
+ }).join('')
+ const z=comp.contrast
+ $('contrast').textContent=comp.braking.delta===null||comp.forty.delta===null?'Incomplete matrix. No paired comparison.':'Absolute separation, braking minus 40 time: '+fmt(Math.abs(comp.braking.delta)-Math.abs(comp.forty.delta))+' EPA/play · 95% interval '+ci(z)+' · '+z.valid+' paired draws. '+(z.ci&&z.ci[0]<=0&&z.ci[1]>=0?'No clear winner.':'')
+ const r=group.views[$('tier').value], s=r.solution, m=r.cells.map(c=>c.mean), n=r.cells.map(c=>c.n), total=n.reduce((a,b)=>a+b)
+ const team=$('team').value, rates=team==='League'?[n[0]+n[1],total,n[0]+n[2],total]:r.teams[team]||[0,0,0,0]
+ $('count').textContent=num(total)+' league plays · '+r.games+' games · '+r.receivers+' WRs'
+ const pure=s && [s.p[0],s.q[0]].every(x=>x===0||x===1)
+ const idx=pure?2*(1-s.p[0])+1-s.q[0]:-1
+ $('warning').hidden=Math.min(...n)>=30
+ $('warning').textContent=!s?'Missing matchup. No equilibrium or EPA gap can be estimated.':'At least one cell has fewer than 30 plays. Treat the estimates as exploratory.'
+ const cell=i=>{
+ let c=r.cells[i]
+ return c.n?'<td class="'+(c.mean>=0?'pos':'neg')+(i===idx?' opt':'')+'"><b>'+fmt(c.mean)+'</b><span>['+c.ci.map(fmt).join(', ')+']</span><small>'+num(c.n)+' plays</small></td>':'<td>No plays</td>'
+ }
+ $('matrix').innerHTML='<tr><th>WR at snap</th><th>Man</th><th>Zone</th></tr><tr><th>Motion</th>'+cell(0)+cell(1)+'</tr><tr><th>Stationary</th>'+cell(2)+cell(3)+'</tr>'
+ $('support').textContent=r.cells.map((c,i)=>names[i]+' · '+c.games+' games, '+c.valid+' draws').join(' | ')
+ const valid=Object.values(r.outcomes).reduce((a,b)=>a+b,0)
+ const range=x=>[...new Set(x.map(pct))].join(' to ')
+ $('eq').innerHTML=s?'<h2>'+(pure?'Pure':'Mixed')+' Nash equilibrium</h2><p>League benchmark for this situation</p><div class="stats"><div><small>Motion p*</small><b class="big">'+range(s.p)+'</b></div><div><small>Man q*</small><b class="big">'+range(s.q)+'</b></div><div><small>EPA/play</small><b class="big">'+fmt(s.value)+'</b></div></div><p>'+pct((r.outcomes[pure?idx:'mixed']||0)/valid)+' of '+num(valid)+' complete bootstrap draws returned '+(pure?'this pure strategy pair':'an interior mix')+'.</p><p>'+pct((r.outcomes.mixed||0)/valid)+' returned an interior mix. Boundary estimates are not play calling instructions.</p>':'<h2>Equilibrium unavailable</h2><p>All four matchups need observed EPA.</p>'
+ $('units').innerHTML=''
+ for(let i=0;i<2;i++){
+ const den=rates[2*i+1], actual=rates[2*i]/den, label=i?'Defense · Man':'Offense · Motion'
+ let box=document.createElement('article');$('units').append(box)
+ box.innerHTML='<h2>'+team+' '+label+'</h2>'
+ if(!den){box.innerHTML+='<p>No eligible plays</p>';continue}
+ box.innerHTML+='<p>Observed '+pct(actual)+' ('+rates[2*i]+' of '+num(den)+')'+(den<30?' · small sample':'')+'</p>'
+ if(!s)continue
+ let target=i?s.q:s.p, diff=100*(actual-Math.max(target[0],Math.min(actual,target[1])))
+ box.innerHTML+='<p>Optimal '+range(target)+' · '+(diff>0?'+':'')+diff.toFixed(1)+' percentage points from optimal</p><div class="row">Observed gap <b>'+gap(m,s.value,i,actual).toFixed(4)+' EPA/play</b></div><input aria-label="'+label+'" type="range" min="0" max="1" step="any" id="slider'+i+'"><div class="row tag" id="live'+i+'"></div>'
+ const input=$('slider'+i)
+ input.value=actual
+ input.oninput=()=>{$('live'+i).innerHTML='Scenario '+pct(+input.value)+'<b>'+gap(m,s.value,i,+input.value).toFixed(4)+' EPA/play</b>'}
+ input.oninput()
+ }
+}
+$('tier').onchange=$('team').onchange=$('bucket').onchange=$('reset').onclick=render
+render()
+</script></html>
