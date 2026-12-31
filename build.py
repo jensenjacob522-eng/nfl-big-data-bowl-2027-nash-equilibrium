@@ -6,7 +6,8 @@ from pathlib import Path
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent
-DATA = Path.home() / 'Downloads/nfl-big-data-bowl-2027/nfl-big-data-bowl-2027'
+KAGGLE = Path('/kaggle/input/nfl-big-data-bowl-2027')
+DATA = KAGGLE if KAGGLE.exists() else Path.home() / 'Downloads/nfl-big-data-bowl-2027/nfl-big-data-bowl-2027'
 COVER = ['MAN_COVERAGE', 'ZONE_COVERAGE']
 MOVE = ['TRUE', 'FALSE']
 
@@ -16,7 +17,7 @@ def rows(name):
         yield from csv.DictReader(stream)
 
 
-def sample(usage):
+def sample(usage, context=None):
     games = {r['game_id']: (r['home_team_abbr'], r['visitor_team_abbr'])
              for r in rows('games') if r['season_type']=='REG'}
     receivers = defaultdict(list)
@@ -50,6 +51,13 @@ def sample(usage):
         u['motion_plays'] += int(m=='TRUE')
         u['targets'] += int(r['target']=='TRUE')
         u['known_targets'] += int(r['target'] in ('TRUE','FALSE'))
+        if context is not None:
+            side, number = r['yardline_side'], int(r['yardline_number'])
+            home_score, away_score = int(r['pre_snap_home_score']), int(r['pre_snap_visitor_score'])
+            context.append(dict(down=int(down), yards_to_go=distance,
+                                yards_to_goal=100-number if side == r['possession_team'] else number,
+                                score_diff=(home_score-away_score)*(1 if r['team_abbr'] == home else -1),
+                                target=r['target'] == 'TRUE'))
         yield buckets, game, 2*MOVE.index(m)+COVER.index(c), float(r['expected_points_added']), offense, defense, r['nfl_id']
 
 
@@ -75,6 +83,7 @@ def solve(a, b, c, d):
 def summarize(plays, index, weights):
     games = {}
     teams = defaultdict(lambda: [0,0,0,0])
+    team_wrs = defaultdict(set)
     for game, cell, epa, off, defense, pid in plays:
         if game not in games:
             games[game] = np.zeros(8)
@@ -82,6 +91,7 @@ def summarize(plays, index, weights):
         games[game][4+cell] += epa
         teams[off][0] += int(cell < 2)
         teams[off][1] += 1
+        team_wrs[off].add(pid)
         teams[defense][2] += int(cell % 2 == 0)
         teams[defense][3] += 1
     data = np.zeros((len(index),8))
@@ -113,7 +123,7 @@ def summarize(plays, index, weights):
         v = solution['value']
         gap = dict(motion=p,man=q,offense=max(0,v-min(p*a+(1-p)*c,p*b+(1-p)*d)),
                    defense=max(0,max(q*a+(1-q)*b,q*c+(1-q)*d)-v))
-    return values, dict(exploitability=gap,receivers=len({r[-1] for r in plays}), outcomes=outcomes, cells=cells, teams=teams, games=len(games), solution=solution)
+    return values, dict(exploitability=gap,receivers=len({r[-1] for r in plays}), outcomes=outcomes, cells=cells, teams=teams, team_wrs={t:len(s) for t,s in team_wrs.items()}, games=len(games), solution=solution)
 
 
 def interval(draws):
@@ -151,7 +161,8 @@ def analyze(records, traits, rng):
 def main():
     traits,audit = extract(rows)
     usage = defaultdict(Counter)
-    plays = list(sample(usage))
+    context = []
+    plays = list(sample(usage, context))
     counts = Counter(r[-1] for r in plays)
     matched = {pid for pid in counts if pid in traits and traits[pid]['forty'] is not None}
     audit.update(regular_plays=len(plays),matched_wr=len(matched),matched_plays=sum(counts[p] for p in matched))
@@ -177,7 +188,16 @@ def main():
     print(audit)
     payload = json.dumps(dict(audit=audit,groups=output),allow_nan=False)
     (ROOT/'results.json').write_text(payload)
-    (ROOT/'dashboard.html').write_text((ROOT/'template.html').read_text().replace('__DATA__',payload))
+    # Robustness checks (reliability, draft year, clustering, context, targets) go to a separate file
+    # so the results.json schema used by dashboard.html and check.js stays unchanged.
+    from reliability import audit as reliability_audit
+    from sensitivity import run as sensitivity_run
+    matched_plays = [(record, ctx) for (buckets, *record), ctx in zip(plays, context) if record[-1] in matched]
+    robust = dict(reliability=reliability_audit(rows, traits), sensitivity=sensitivity_run(rows, matched_plays, traits, output))
+    robust_json = json.dumps(robust, indent=1, allow_nan=False)
+    (ROOT/'robustness.json').write_text(robust_json)
+    if (ROOT/'template.html').exists():
+        (ROOT/'dashboard.html').write_text((ROOT/'template.html').read_text().replace('__DATA__',payload).replace('__ROBUST__',robust_json))
 
 
 if __name__ == '__main__':
